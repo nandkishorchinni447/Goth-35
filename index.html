@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Brain Reactor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+body { margin:0; font-family:Arial,sans-serif; background:#020617; color:white; display:flex; justify-content:center; align-items:center; min-height:100vh; }
+.container { width:90%; max-width:500px; text-align:center; }
+button { padding:12px 20px; margin:8px; font-size:16px; border:none; border-radius:12px; cursor:pointer; background:#2563eb; color:white; }
+button:hover { background:#38bdf8; }
+.hidden { display:none; }
+.progress { height:6px; background:#111; border-radius:6px; margin:10px 0; }
+.bar { height:100%; width:100%; background:linear-gradient(90deg,#38bdf8,#60a5fa); }
+.options { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
+.option-btn { padding:12px; border-radius:10px; background:#1e293b; cursor:pointer; font-size:18px; }
+.task { font-size:24px; margin:15px 0; }
+canvas { position:absolute; top:0; left:0; pointer-events:none; }
+</style>
+</head>
+
+<body>
+
+<div class="container" id="homeScreen">
+  <h1>🧠 Brain Reactor</h1>
+  <button id="soloBtn">Solo</button>
+  <button id="friendBtn">Friend Mode</button>
+</div>
+
+<div class="container hidden" id="gameScreen">
+  <h2 id="playerLabel">Player 1</h2>
+  <div id="scoreDisplay">Score: 0 Accuracy: 100%</div>
+  <div class="progress"><div class="bar" id="progressBar"></div></div>
+  <div class="task" id="taskText"></div>
+  <div class="options" id="optionsBox">
+    <button class="option-btn" id="opt1"></button>
+    <button class="option-btn" id="opt2"></button>
+    <button class="option-btn" id="opt3"></button>
+    <button class="option-btn" id="opt4"></button>
+  </div>
+</div>
+
+<div class="container hidden" id="winnerScreen">
+  <div id="winnerText"></div>
+  <button id="playAgainBtn">Play Again</button>
+  <button id="homeBtn">Home</button>
+</div>
+
+<canvas id="particleCanvas"></canvas>
+
+<script>
+// ==== CORE STATE ====
+let mode = null;
+let currentTask = 0;
+let score = 0;
+let correct = 0;
+let total = 0;
+let taskStart;
+let timer;
+let playerIndex = 0;
+let playerScores = [0,0];
+let playerAccuracies = [0,0];
+let playerTimes = [0,0];
+const totalFriendTasks = 7;
+let tasks = [];
+
+// ==== DOM ====
+const homeScreen = document.getElementById('homeScreen');
+const gameScreen = document.getElementById('gameScreen');
+const winnerScreen = document.getElementById('winnerScreen');
+const playerLabel = document.getElementById('playerLabel');
+const scoreDisplay = document.getElementById('scoreDisplay');
+const taskText = document.getElementById('taskText');
+const optionsBox = document.getElementById('optionsBox');
+const optBtns = [
+  document.getElementById('opt1'),
+  document.getElementById('opt2'),
+  document.getElementById('opt3'),
+  document.getElementById('opt4')
+];
+const winnerText = document.getElementById('winnerText');
+const playAgainBtn = document.getElementById('playAgainBtn');
+const homeBtn = document.getElementById('homeBtn');
+const progressBar = document.getElementById('progressBar');
+const canvas = document.getElementById('particleCanvas');
+const ctx = canvas.getContext('2d');
+canvas.width = innerWidth;
+canvas.height = innerHeight;
+
+// ==== FIXED TASK GENERATOR (MATH + COLOR + DIRECTION) ====
+function generateTask() {
+  const r = Math.random();
+
+  // ---- Math ----
+  if (r < 0.33) {
+    const a = Math.floor(Math.random() * 9) + 1;
+    const b = Math.floor(Math.random() * 9) + 1;
+    return { q: `${a} + ${b}`, answer: a + b };
+  }
+
+  // ---- Color Match ----
+  if (r < 0.66) {
+    const colors = ["RED", "BLUE", "GREEN"];
+    const text = colors[Math.floor(Math.random() * 3)];
+    const color = colors[Math.floor(Math.random() * 3)];
+    return {
+      q: `<span style="color:${color.toLowerCase()}">${text}</span><br>Match?`,
+      answer: text === color ? "YES" : "NO"
+    };
+  }
+
+  // ---- Direction ----
+  const arrows = ["⬆️", "⬇️", "⬅️", "➡️"];
+  const correct = arrows[Math.floor(Math.random() * 4)];
+  return { q: `Tap ${correct}`, answer: correct };
+}
+
+// ==== BUTTONS ====
+soloBtn.onclick = () => { mode="solo"; startSolo(); };
+friendBtn.onclick = () => { mode="friend"; startFriendMode(); };
+homeBtn.onclick = () => location.reload();
+playAgainBtn.onclick = () => startFriendMode();
+
+// ==== SOLO ====
+function startSolo(){
+  homeScreen.classList.add("hidden");
+  gameScreen.classList.remove("hidden");
+  playerLabel.textContent="Solo Mode";
+  score=correct=total=currentTask=0;
+  tasks=[];
+  nextTask();
+}
+
+// ==== FRIEND ====
+function startFriendMode(){
+  homeScreen.classList.add("hidden");
+  gameScreen.classList.remove("hidden");
+  playerIndex=0;
+  playerScores=[0,0];
+  playerAccuracies=[0,0];
+  playerTimes=[0,0];
+  score=correct=total=currentTask=0;
+  tasks=[];
+  for(let i=0;i<totalFriendTasks;i++) tasks.push(generateTask());
+  playerLabel.textContent="Player 1";
+  nextTask();
+}
+
+// ==== GAME FLOW ====
+function nextTask(){
+  optBtns.forEach(b=>b.className="option-btn");
+
+  if(currentTask >= tasks.length){
+    if(mode==="solo") tasks.push(generateTask());
+    else return nextFriend();
+  }
+
+  const t = tasks[currentTask];
+  taskText.innerHTML = t.q;
+
+  let opts=[];
+  if(typeof t.answer==="number"){
+    opts=[t.answer, t.answer+1, t.answer-1, t.answer+2];
+  } else if(t.answer==="YES"||t.answer==="NO"){
+    opts=["YES","NO"];
+  } else {
+    opts=["⬆️","⬇️","⬅️","➡️"];
+  }
+  opts.sort(()=>Math.random()-0.5);
+
+  optBtns.forEach((b,i)=>{
+    if(opts[i]){
+      b.style.display="block";
+      b.innerHTML=opts[i];
+      b.onclick=()=>checkAnswer(opts[i], t.answer);
+    } else b.style.display="none";
+  });
+
+  startTimer();
+}
+
+// ==== TIMER ====
+function startTimer(){
+  clearInterval(timer);
+  const limit=3000;
+  taskStart=Date.now();
+  progressBar.style.width="100%";
+  timer=setInterval(()=>{
+    const p=1-(Date.now()-taskStart)/limit;
+    progressBar.style.width=(p*100)+"%";
+    if(p<=0){ clearInterval(timer); wrong(); }
+  },20);
+}
+
+// ==== ANSWERS ====
+function checkAnswer(sel, ans){
+  clearInterval(timer);
+  total++;
+  if(sel==ans){ score+=10; correct++; }
+  currentTask++;
+  updateScore();
+  nextTask();
+}
+
+function wrong(){
+  total++;
+  currentTask++;
+  updateScore();
+  nextTask();
+}
+
+function updateScore(){
+  scoreDisplay.textContent=`Score: ${score} Accuracy: ${Math.round(correct/Math.max(1,total)*100)}%`;
+}
+
+// ==== FRIEND SWITCH ====
+function nextFriend(){
+  playerScores[playerIndex]=score;
+  playerAccuracies[playerIndex]=Math.round(correct/Math.max(1,total)*100);
+  if(playerIndex===0){
+    playerIndex=1;
+    score=correct=total=currentTask=0;
+    tasks=[];
+    for(let i=0;i<totalFriendTasks;i++) tasks.push(generateTask());
+    playerLabel.textContent="Player 2";
+    nextTask();
+  } else showWinner();
+}
+
+// ==== WINNER ====
+function showWinner(){
+  gameScreen.classList.add("hidden");
+  winnerScreen.classList.remove("hidden");
+  winnerText.textContent =
+    playerScores[0]>playerScores[1] ? "Player 1 Wins!" :
+    playerScores[1]>playerScores[0] ? "Player 2 Wins!" : "Draw!";
+}
+</script>
+
+</body>
+</html>
